@@ -67,6 +67,11 @@ jobs:
           curl -fsSL https://github.com/aquasecurity/tfsec/releases/download/v1.28.14/tfsec-linux-amd64 \
             -o /usr/local/bin/tfsec && chmod +x /usr/local/bin/tfsec
 
+      - name: Install Cosign
+        uses: sigstore/cosign-installer@v3
+        with:
+          cosign-release: 'v2.2.4'
+
       - name: Terraform plan
         working-directory: ${{ env.TF_WORKING_DIR }}
         run: |
@@ -118,12 +123,53 @@ jobs:
           cp "$TF_WORKING_DIR"/plan.json evidence/lab-4-3/plan.json
           cp "$TF_WORKING_DIR"/plan.txt  evidence/lab-4-3/plan.txt
 
+      - name: Bundle + sign + upload to vault
+        id: sign
+        if: always()
+        env:
+          VAULT: ${{ vars.EVIDENCE_VAULT }}
+          RUN_ID: ${{ github.run_id }}
+          SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          if command -v sha256sum >/dev/null 2>&1; then SHASUM="sha256sum"
+          elif command -v shasum >/dev/null 2>&1; then SHASUM="shasum -a 256"
+          else echo "Need sha256sum or shasum" >&2; exit 2; fi
+
+          BUNDLE="evidence-${RUN_ID}-${SHA}.tar.gz"
+          ( cd evidence/lab-4-3 && tar czf "../../${BUNDLE}" . )
+          $SHASUM "${BUNDLE}" | awk '{print $1}' > "${BUNDLE}.sha256"
+
+          cosign sign-blob --yes --bundle "${BUNDLE}.sig.bundle" "${BUNDLE}"
+
+          mkdir -p evidence/lab-4-4
+          KEY_PREFIX="runs/${RUN_ID}"
+          VERSION_ID=""
+          if [[ -n "${VAULT}" ]]; then
+            # Connected mode: store in the Object Lock vault (Lab 2.5).
+            aws s3 cp "${BUNDLE}"            "s3://${VAULT}/${KEY_PREFIX}/${BUNDLE}"
+            aws s3 cp "${BUNDLE}.sha256"     "s3://${VAULT}/${KEY_PREFIX}/${BUNDLE}.sha256"
+            aws s3 cp "${BUNDLE}.sig.bundle" "s3://${VAULT}/${KEY_PREFIX}/${BUNDLE}.sig.bundle"
+            VERSION_ID=$(aws s3api head-object --bucket "${VAULT}" --key "${KEY_PREFIX}/${BUNDLE}" --query VersionId --output text)
+          else
+            # Offline mode: no vault is connected, so the signed bundle travels
+            # in the workflow artifact instead (signed, but not Object Locked).
+            cp "${BUNDLE}" "${BUNDLE}.sha256" "${BUNDLE}.sig.bundle" evidence/lab-4-4/
+          fi
+
+          printf '{\n  "run_id":"%s",\n  "vault":"%s",\n  "bundle_key":"%s",\n  "version_id":"%s",\n  "sha256":"%s",\n  "commit":"%s"\n}\n' \
+            "${RUN_ID}" "${VAULT}" "${KEY_PREFIX}/${BUNDLE}" "${VERSION_ID}" "$(cat "${BUNDLE}.sha256")" "${SHA}" > receipt.json
+          if [[ -n "${VAULT}" ]]; then aws s3 cp receipt.json "s3://${VAULT}/${KEY_PREFIX}/receipt.json"; fi
+          cp receipt.json evidence/lab-4-4/receipt.json
+
       - name: Upload evidence artifact
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: grc-evidence-${{ github.run_id }}
-          path: evidence/lab-4-3/
+          path: |
+            evidence/lab-4-3/
+            evidence/lab-4-4/
           retention-days: 90
 
       - name: Comment on PR
@@ -139,4 +185,10 @@ jobs:
             - tfsec:    `${{ steps.tfsec.outcome }}`
             - Evidence: see workflow artifacts (`grc-evidence-${{ github.run_id }}`).
 
-            Lab 4.4 will sign this bundle with Cosign and upload it to the Object Lock vault.
+            - Sign + vault upload: `${{ steps.sign.outcome }}` (`s3://${{ vars.EVIDENCE_VAULT }}/runs/${{ github.run_id }}/`; empty vault name means offline mode, signed bundle is in the artifact)
+
+      - name: Enforce gate
+        if: always()
+        run: |
+          test "${{ steps.conftest.outcome }}" = "success" \
+            && test "${{ steps.tfsec.outcome }}" = "success"
