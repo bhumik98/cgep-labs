@@ -1,0 +1,18 @@
+Verification of the signed evidence bundle from workflow run 52903514566
+(https://github.com/bhumik98/cgep-labs/actions/runs/52903514566), done on a laptop
+from the downloaded workflow artifact.
+
+1. Integrity: SHA-256 recomputed
+   expected (from .sha256): ebe5b615dbc1118d596cc7cb2d98c872eee14a449cfd5f451d14035db4f30953
+   actual:                  ebe5b615dbc1118d596cc7cb2d98c872eee14a449cfd5f451d14035db4f30953
+   MATCH
+
+2. Authenticity + timeliness: cosign verify-blob
+   cosign verify-blob --bundle <bundle>.sig.bundle \
+     --certificate-identity-regexp '^https://github.com/bhumik98/cgep-labs/\.github/workflows/grc-gate\.yml@' \
+     --certificate-oidc-issuer 'https://token.actions.githubusercontent.com' <bundle>
+   Verified OK
+
+3. Preservation: NOT CHECKED. No Object Lock vault is connected, so there is no
+   retention to verify. scripts/verify-evidence.sh (which prints CHAIN INTACT)
+   reads from a vault and was not run.
