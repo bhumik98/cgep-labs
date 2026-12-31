@@ -16,3 +16,4 @@ terraform/primitives/compliant-s3/plan.json
 terraform/primitives/compliant-s3/plan.txt
 evidence/lab-3-4/conftest-results.json
 ci_override.tf
+.trestle-work/
