@@ -1,0 +1,15 @@
+# terraform plan in terraform/primitives/compliant-gcs-negative (prod with retention_days = 30)
+
+Error: Invalid value for variable
+
+  on main.tf line 19, in module "data_bucket":
+  19:   retention_days     = 30 # FAILS: prod requires >= 365
+    ├────────────────
+    │ var.environment is "prod"
+    │ var.retention_days is 30
+
+retention_days must be >= 365 when environment == "prod".
+
+This was checked by the validation rule at
+..\..\modules\compliant-gcs-bucket\variables.tf:46,3-13.
+
